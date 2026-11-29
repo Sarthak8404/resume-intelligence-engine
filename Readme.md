@@ -136,5 +136,99 @@ cd resume_intelligence_engine
 Create your local environment file:
 
 ```powershell
-Copy-
+Copy-Item .env.example .env
 ```
+
+Configure the following values in `.env`:
+
+- PostgreSQL credentials
+- Gemini API key
+- JWT secret key
+- Redis configuration
+
+Never commit your actual `.env` file.
+
+### 3. Start the application
+
+```bash
+docker compose up -d --build
+```
+
+This starts four services:
+
+| Service    | Purpose                          |
+| ---------- | -------------------------------- |
+| API        | FastAPI application              |
+| Worker     | Asynchronous document processing |
+| PostgreSQL | Relational and vector storage    |
+| Redis      | Task broker and caching          |
+
+Ensure the required database migrations have been applied before using the API. PostgreSQL initialization scripts in `infra/postgres/init/` run when the database volume is first initialized; existing volumes do not automatically rerun them.
+
+### 4. Access API documentation
+
+Open:
+
+```text
+http://localhost:8000/docs
+```
+
+Use the authentication endpoints to obtain a JWT before accessing protected endpoints.
+
+## API Endpoints
+
+| Method | Endpoint                                 | Description                           |
+| ------ | ---------------------------------------- | ------------------------------------- |
+| POST   | `/api/v1/auth/register`                  | Register a user                       |
+| POST   | `/api/v1/auth/login`                     | Authenticate and obtain JWT           |
+| GET    | `/api/v1/auth/me`                        | Retrieve authenticated user           |
+| POST   | `/api/v1/documents/extract`              | Upload a PDF document                 |
+| GET    | `/api/v1/documents/{document_id}/status` | Retrieve processing status            |
+| GET    | `/api/v1/documents/{document_id}/stream` | Stream processing updates through SSE |
+| POST   | `/api/v1/search/`                        | Perform hybrid document search        |
+
+## Document Processing Workflow
+
+1. Client uploads a PDF through the API.
+2. The API validates the file and calculates its SHA-256 hash.
+3. Document metadata and content references are stored in PostgreSQL.
+4. A background task is dispatched to Celery through Redis.
+5. The worker extracts text and divides it into overlapping chunks.
+6. Gemini generates embeddings for each chunk.
+7. Chunks and vectors are persisted in PostgreSQL.
+8. The document status is updated to `READY`.
+9. Clients can monitor processing through the status endpoint or SSE stream.
+
+## Hybrid Retrieval Workflow
+
+For every search query:
+
+1. Normalize the query and check the tenant-specific Redis cache.
+2. Generate an embedding for the query.
+3. Retrieve semantically similar chunks using pgvector.
+4. Retrieve keyword matches using PostgreSQL full-text search.
+5. Combine rankings using Reciprocal Rank Fusion.
+6. Return ranked chunks with associated document metadata.
+7. Cache the result for subsequent requests.
+
+## Engineering Highlights
+
+- Designed tenant-aware relational constraints and queries to prevent cross-tenant document access.
+- Used asynchronous background processing to keep document ingestion separate from API request handling.
+- Combined vector similarity and lexical retrieval to improve search coverage.
+- Implemented RRF to combine rankings from retrieval methods with different scoring scales.
+- Used Redis to reduce repeated search computation.
+- Containerized the API, worker, database, and cache infrastructure for reproducible deployment.
+
+## Future Improvements
+
+- Retrieval quality evaluation using Recall@K and other ranking metrics.
+- Document format expansion.
+- Improved observability and structured logging.
+- Automated database migration management.
+- More comprehensive automated integration testing.
+
+---
+
+**Project:** Resume & Job Description Intelligence Engine  
+**Focus:** Multi-tenant backend systems, asynchronous processing, vector databases, and hybrid information retrieval.
